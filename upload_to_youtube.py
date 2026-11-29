@@ -22,8 +22,10 @@ def load_metadata():
         if os.path.exists(script_path):
             with open(script_path) as f:
                 data = json.load(f)
+            # youtube_title already has the [Niche] - Title | Future of Work and Money #Shorts format
+            title = data.get("youtube_title") or (data.get("title", "")[:95] + " #Shorts").strip()
             return {
-                "title": (data.get("title", "")[:95] + " #Shorts").strip(),
+                "title": title,
                 "description": f"{data.get('caption', '')}\n\n{data.get('hashtags', '')}\n\nFuture of Work and Money - Helping 20s and 30s build wealth with AI and smart systems.",
                 "hashtags": data.get("hashtags", "#personalfinance #moneytok")
             }

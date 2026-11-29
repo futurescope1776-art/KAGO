@@ -2,28 +2,75 @@ version: 2.1
 setup: false
 
 jobs:
-  upload_youtube_short:
+  generate_and_post:
     docker:
       - image: cimg/python:3.11
+    resource_class: medium
     steps:
       - checkout
+
       - run:
-          name: Install YouTube deps
+          name: Install system dependencies (ffmpeg, ImageMagick, fonts)
           command: |
-            pip install google-api-python-client google-auth google-auth-oauthlib google-auth-httplib2
-      - run:
-          name: Upload YouTube Short
-          command: |
-            # If your script is in a different folder, change the path below
-            if [ -f "upload_youtube.py" ]; then
-              python upload_youtube.py
-            elif [ -f "scripts/upload_youtube.py" ]; then
-              python scripts/upload_youtube.py
-            else
-              echo "Checking for YouTube script..."
-              find . -name "*youtube*.py" -type f
-              python $(find . -name "*youtube*.py" | head -1)
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends \
+              ffmpeg \
+              imagemagick \
+              fonts-dejavu \
+              fonts-liberation
+            # Allow ImageMagick to render text (TextClip in MoviePy)
+            POLICY_FILE=$(find /etc -name "policy.xml" -path "*/ImageMagick*" 2>/dev/null | head -1)
+            if [ -n "$POLICY_FILE" ]; then
+              sudo sed -i 's/rights="none" pattern="@\*"/rights="read|write" pattern="@*"/' "$POLICY_FILE" || true
+              sudo sed -i 's/<policy domain="coder" rights="none" pattern="PDF"\/>/<policy domain="coder" rights="read|write" pattern="PDF"\/>/' "$POLICY_FILE" || true
+              echo "ImageMagick policy updated: $POLICY_FILE"
             fi
+
+      - run:
+          name: Install Python dependencies
+          command: |
+            pip install --upgrade pip --quiet
+            pip install --quiet \
+              openai \
+              gtts \
+              "moviepy==1.0.3" \
+              requests \
+              google-api-python-client \
+              google-auth \
+              google-auth-oauthlib \
+              google-auth-httplib2 \
+              Pillow \
+              decorator==4.4.2
+
+      - run:
+          name: Generate content script (OpenAI)
+          command: python generate_content.py
+
+      - run:
+          name: Produce video (TTS + Pexels clips + MoviePy)
+          command: python produce_video.py
+          no_output_timeout: 15m
+
+      - run:
+          name: Upload to YouTube Shorts
+          command: python upload_to_youtube.py
+
+      - run:
+          name: Upload to Facebook Reels
+          command: python upload_to_facebook.py
+
+      - run:
+          name: Log run artifacts
+          command: python log_run.py
+
+      - store_artifacts:
+          path: output
+          destination: artifacts
+
+      - run:
+          name: Clean up raw clips
+          command: rm -rf output/clips
+          when: always
 
   deploy:
     docker:
@@ -48,9 +95,24 @@ jobs:
 
 workflows:
   version: 2
+
+  # Runs automatically Mon-Fri at 14:00 UTC (≈ 9 AM ET)
+  daily_content:
+    triggers:
+      - schedule:
+          cron: "0 14 * * 1-5"
+          filters:
+            branches:
+              only:
+                - main
+    jobs:
+      - generate_and_post:
+          context: ai-social
+
+  # Also runs on every push to main (manual trigger / deploy)
   main_workflow:
     jobs:
-      - upload_youtube_short:
+      - generate_and_post:
           context: ai-social
           filters:
             branches:
