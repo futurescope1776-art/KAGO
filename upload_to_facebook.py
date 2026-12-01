@@ -1,56 +1,79 @@
+import json
+import logging
 import os
-import requests
 import sys
 
-# Load environment variables
-page_id = os.getenv("FACEBOOK_PAGE_ID")
-token = os.getenv("FACEBOOK_ACCESS_TOKEN")
+import requests
 
-# Validate environment variables
-if not page_id or not token:
-    print("Error: FACEBOOK_PAGE_ID and FACEBOOK_ACCESS_TOKEN must be set")
-    sys.exit(1)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
 
-video_path = "output/final_video.mp4"
-caption_path = "output/caption.txt"
 
-# Validate files exist
-if not os.path.exists(video_path):
-    print(f"Error: Video file not found: {video_path}")
-    sys.exit(1)
+def load_description():
+    """Build Facebook Reel description from script.json, falling back to caption.txt."""
+    script_path = "output/script.json"
+    caption_path = "output/caption.txt"
 
-if not os.path.exists(caption_path):
-    print(f"Error: Caption file not found: {caption_path}")
-    sys.exit(1)
+    if os.path.exists(script_path):
+        try:
+            with open(script_path) as f:
+                data = json.load(f)
+            caption = data.get("caption", "")
+            hashtags = data.get("hashtags", "")
+            return f"{caption}\n\n{hashtags}\n\nFuture of Work and Money — building wealth for the next generation."
+        except Exception as e:
+            logger.warning(f"Could not read script.json: {e}")
 
-# Read caption
-try:
-    with open(caption_path) as f:
-        caption = f.read().strip()
-except Exception as e:
-    print(f"Error reading caption: {e}")
-    sys.exit(1)
+    if os.path.exists(caption_path):
+        try:
+            with open(caption_path) as f:
+                return f.read().strip()
+        except Exception as e:
+            logger.warning(f"Could not read caption.txt: {e}")
 
-# Upload video
-url = f"https://graph.facebook.com/v19.0/{page_id}/videos"
-try:
-    with open(video_path, 'rb') as f:
-        r = requests.post(url, data={
-            'description': caption,
-            'access_token': token
-        }, files={'source': f})
-    
-    response = r.json()
-    
-    # Check for API errors
-    if 'error' in response:
-        print(f"Facebook API Error: {response['error']}")
+    return "Future of Work and Money #personalfinance #moneytok"
+
+
+def main():
+    page_id = os.getenv("FACEBOOK_PAGE_ID")
+    token = os.getenv("FACEBOOK_ACCESS_TOKEN")
+
+    if not page_id or not token:
+        logger.error("FACEBOOK_PAGE_ID and FACEBOOK_ACCESS_TOKEN must be set")
         sys.exit(1)
-    
-    print(f"Video uploaded successfully: {response.get('id', 'Unknown ID')}")
-except requests.exceptions.RequestException as e:
-    print(f"Request failed: {e}")
-    sys.exit(1)
-except Exception as e:
-    print(f"Unexpected error: {e}")
-    sys.exit(1)
+
+    video_path = "output/final_video.mp4"
+    if not os.path.exists(video_path):
+        logger.error(f"Video file not found: {video_path}")
+        sys.exit(1)
+
+    description = load_description()
+    logger.info(f"Uploading Facebook Reel ({os.path.getsize(video_path) / 1024 / 1024:.1f} MB)...")
+
+    url = f"https://graph.facebook.com/v19.0/{page_id}/videos"
+    try:
+        with open(video_path, "rb") as f:
+            r = requests.post(
+                url,
+                data={"description": description, "access_token": token},
+                files={"source": f},
+                timeout=300,
+            )
+        response = r.json()
+
+        if "error" in response:
+            logger.error(f"Facebook API error: {response['error']}")
+            sys.exit(1)
+
+        video_id = response.get("id", "unknown")
+        logger.info(f"Facebook Reel uploaded successfully — video id: {video_id}")
+    except requests.exceptions.RequestException as e:
+        logger.error(f"Request failed: {e}")
+        sys.exit(1)
+    except Exception as e:
+        logger.error(f"Unexpected error: {e}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
