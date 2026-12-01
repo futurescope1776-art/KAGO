@@ -2,28 +2,118 @@ version: 2.1
 setup: false
 
 jobs:
-  upload_youtube_short:
+  generate_content:
     docker:
       - image: cimg/python:3.11
     steps:
       - checkout
       - run:
-          name: Install YouTube deps
+          name: Install dependencies
+          command: pip install openai
+      - run:
+          name: Generate viral script (weekday niche rotation)
+          command: python generate_content.py
+      - persist_to_workspace:
+          root: .
+          paths:
+            - output/script.json
+            - output/caption.txt
+
+  produce_video:
+    docker:
+      - image: cimg/python:3.11
+    resource_class: medium+
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install system dependencies
+          command: |
+            sudo apt-get update -qq
+            sudo apt-get install -y ffmpeg imagemagick fonts-dejavu-core
+            # Allow ImageMagick to handle video-related ops
+            sudo sed -i 's/rights="none" pattern="PDF"/rights="read|write" pattern="PDF"/' \
+              /etc/ImageMagick-6/policy.xml 2>/dev/null || true
+      - run:
+          name: Install Python dependencies
+          command: pip install moviepy gTTS requests
+      - run:
+          name: Produce vertical video (1080x1920)
+          command: python produce_video.py
+      - persist_to_workspace:
+          root: .
+          paths:
+            - output/
+
+  upload_youtube_short:
+    docker:
+      - image: cimg/python:3.11
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install dependencies
           command: |
             pip install google-api-python-client google-auth google-auth-oauthlib google-auth-httplib2
       - run:
-          name: Upload YouTube Short
+          name: Upload to YouTube Shorts
+          command: python upload_to_youtube.py
+
+  upload_facebook_reel:
+    docker:
+      - image: cimg/python:3.11
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install dependencies
+          command: pip install requests
+      - run:
+          name: Upload to Facebook Page Reel
+          command: python upload_to_facebook.py
+
+  store_artifacts:
+    docker:
+      - image: cimg/python:3.11
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Write run log
           command: |
-            # If your script is in a different folder, change the path below
-            if [ -f "upload_youtube.py" ]; then
-              python upload_youtube.py
-            elif [ -f "scripts/upload_youtube.py" ]; then
-              python scripts/upload_youtube.py
-            else
-              echo "Checking for YouTube script..."
-              find . -name "*youtube*.py" -type f
-              python $(find . -name "*youtube*.py" | head -1)
-            fi
+            mkdir -p output
+            {
+              echo "=== Future of Work and Money — Run Log ==="
+              echo "Date       : $(date -u)"
+              echo "Branch     : ${CIRCLE_BRANCH}"
+              echo "Build URL  : ${CIRCLE_BUILD_URL}"
+              if [ -f output/script.json ]; then
+                python3 - <<'PY'
+            import json
+            with open("output/script.json") as f:
+                s = json.load(f)
+            print(f"Niche      : {s.get('niche', 'unknown')}")
+            print(f"Title      : {s.get('title', 'unknown')}")
+            print(f"Generated  : {s.get('generated_at', 'unknown')}")
+            PY
+              fi
+            } | tee output/run_log.txt
+      - store_artifacts:
+          path: output/script.json
+          destination: script.json
+      - store_artifacts:
+          path: output/caption.txt
+          destination: caption.txt
+      - store_artifacts:
+          path: output/final_video.mp4
+          destination: final_video.mp4
+      - store_artifacts:
+          path: output/run_log.txt
+          destination: run_log.txt
 
   deploy:
     docker:
@@ -38,25 +128,65 @@ jobs:
               --component-name="future-work-money-shorts" \
               --target-version="${CIRCLE_SHA1}"
       - run:
-          name: Update a deploy to SUCCESS
+          name: Update deploy to SUCCESS
           command: circleci run release update --status=SUCCESS
           when: on_success
       - run:
-          name: Update planned deploy to FAILED
+          name: Update deploy to FAILED
           command: circleci run release update --status=FAILED
           when: on_fail
 
 workflows:
   version: 2
-  main_workflow:
+  daily_short:
     jobs:
-      - upload_youtube_short:
+      - generate_content:
           context: ai-social
           filters:
             branches:
               only:
                 - main
+
+      - produce_video:
+          context: ai-social
+          requires:
+            - generate_content
+          filters:
+            branches:
+              only:
+                - main
+
+      - upload_youtube_short:
+          context: ai-social
+          requires:
+            - produce_video
+          filters:
+            branches:
+              only:
+                - main
+
+      - upload_facebook_reel:
+          context: ai-social
+          requires:
+            - produce_video
+          filters:
+            branches:
+              only:
+                - main
+
+      - store_artifacts:
+          context: ai-social
+          requires:
+            - upload_youtube_short
+            - upload_facebook_reel
+          filters:
+            branches:
+              only:
+                - main
+
       - deploy:
+          requires:
+            - store_artifacts
           filters:
             branches:
               only:

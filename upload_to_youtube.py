@@ -17,21 +17,37 @@ def load_metadata():
     """Load video metadata from script.json with fallback to caption.txt"""
     script_path = "output/script.json"
     caption_path = "output/caption.txt"
-    
+
     try:
         if os.path.exists(script_path):
             with open(script_path) as f:
                 data = json.load(f)
+
+            niche = data.get("niche", "")
+            base_title = data.get("title", "Future of Work and Money")
+            if niche:
+                full_title = f"[{niche}] - {base_title} | Future of Work and Money"
+            else:
+                full_title = f"{base_title} | Future of Work and Money"
+            # YouTube enforces 100-char title limit
+            if len(full_title) > 100:
+                full_title = full_title[:97] + "..."
+
             return {
-                "title": (data.get("title", "")[:95] + " #Shorts").strip(),
-                "description": f"{data.get('caption', '')}\n\n{data.get('hashtags', '')}\n\nFuture of Work and Money - Helping 20s and 30s build wealth with AI and smart systems.",
-                "hashtags": data.get("hashtags", "#personalfinance #moneytok")
+                "title": full_title,
+                "description": (
+                    f"{data.get('caption', '')}\n\n"
+                    f"{data.get('hashtags', '')}\n\n"
+                    "Future of Work and Money — helping people in their 20s and 30s "
+                    "build wealth with AI tools, smart systems, and career growth."
+                ),
+                "hashtags": data.get("hashtags", "#personalfinance #moneytok"),
             }
     except json.JSONDecodeError as e:
         logger.warning(f"Failed to parse script.json: {e}")
     except Exception as e:
         logger.warning(f"Error loading script.json: {e}")
-    
+
     # Fallback
     caption = "Future of Work and Money"
     if os.path.exists(caption_path):
@@ -40,11 +56,11 @@ def load_metadata():
                 caption = f.read().strip()
         except Exception as e:
             logger.warning(f"Error reading caption.txt: {e}")
-    
+
     return {
-        "title": "How to Save Money in Your 20s #Shorts",
+        "title": "How to Save Money in Your 20s | Future of Work and Money",
         "description": caption,
-        "hashtags": "#personalfinance #moneytok"
+        "hashtags": "#personalfinance #moneytok",
     }
 
 def authenticate_youtube():
