@@ -22,8 +22,14 @@ def load_metadata():
         if os.path.exists(script_path):
             with open(script_path) as f:
                 data = json.load(f)
+            niche_short = data.get("niche_short", "Future of Work")
+            raw_title = data.get("title", "Daily Tip")
+            # Format: [Niche] - Title | Future of Work and Money  (max 100 chars)
+            full_title = f"[{niche_short}] - {raw_title} | Future of Work and Money"
+            if len(full_title) > 100:
+                full_title = full_title[:97] + "..."
             return {
-                "title": (data.get("title", "")[:95] + " #Shorts").strip(),
+                "title": full_title,
                 "description": f"{data.get('caption', '')}\n\n{data.get('hashtags', '')}\n\nFuture of Work and Money - Helping 20s and 30s build wealth with AI and smart systems.",
                 "hashtags": data.get("hashtags", "#personalfinance #moneytok")
             }
@@ -113,8 +119,14 @@ def upload_video(youtube, metadata, video_path):
         response = request.execute()
         video_id = response.get('id')
         video_url = f"https://youtu.be/{video_id}"
-        logger.info(f"Video uploaded successfully: {video_url}")
-        return video_url
+        shorts_url = f"https://youtube.com/shorts/{video_id}"
+        logger.info(f"Video uploaded successfully: {shorts_url}")
+
+        os.makedirs("output", exist_ok=True)
+        with open("output/youtube_result.json", "w") as f:
+            json.dump({"video_id": video_id, "url": shorts_url, "watch_url": video_url}, f)
+
+        return shorts_url
         
     except HttpError as e:
         logger.error(f"YouTube API error: {e.content}")

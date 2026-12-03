@@ -1,63 +1,205 @@
 version: 2.1
-setup: false
+
+# ---------------------------------------------------------------------------
+# Future of Work and Money — Daily Short-Form Video Pipeline
+#
+# Niche rotation by weekday:
+#   MON = Personal Finance for 20s and 30s
+#   TUE = AI Tools for Side Hustles
+#   WED = Productivity Systems
+#   THU = Career Growth and Interview Skills
+#   FRI = Budget Tech and Digital Tools
+#
+# Flow: generate_content → create_video → [upload_youtube ‖ upload_facebook] → log_artifacts
+# All jobs use the `ai-social` context for secrets.
+# ---------------------------------------------------------------------------
 
 jobs:
-  upload_youtube_short:
+
+  # --------------------------------------------------------------------------
+  # 1. Generate script via OpenAI
+  # --------------------------------------------------------------------------
+  generate_content:
     docker:
       - image: cimg/python:3.11
     steps:
       - checkout
       - run:
-          name: Install YouTube deps
-          command: |
-            pip install google-api-python-client google-auth google-auth-oauthlib google-auth-httplib2
+          name: Install dependencies
+          command: pip install openai
       - run:
-          name: Upload YouTube Short
-          command: |
-            # If your script is in a different folder, change the path below
-            if [ -f "upload_youtube.py" ]; then
-              python upload_youtube.py
-            elif [ -f "scripts/upload_youtube.py" ]; then
-              python scripts/upload_youtube.py
-            else
-              echo "Checking for YouTube script..."
-              find . -name "*youtube*.py" -type f
-              python $(find . -name "*youtube*.py" | head -1)
-            fi
+          name: Generate viral script (weekday niche rotation)
+          command: python generate_content.py
+      - persist_to_workspace:
+          root: .
+          paths:
+            - output/
 
-  deploy:
+  # --------------------------------------------------------------------------
+  # 2. Produce video: TTS + Pexels clips + MoviePy assembly
+  # --------------------------------------------------------------------------
+  create_video:
     docker:
-      - image: cimg/base:current
+      - image: cimg/python:3.11
+    resource_class: medium+
     steps:
       - checkout
+      - attach_workspace:
+          at: .
       - run:
-          name: Plan a deploy
+          name: Install system dependencies (ffmpeg + fonts)
           command: |
-            circleci run release plan \
-              --environment-name="youtube-production" \
-              --component-name="future-work-money-shorts" \
-              --target-version="${CIRCLE_SHA1}"
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends \
+              ffmpeg \
+              fonts-dejavu-core \
+              fonts-liberation
       - run:
-          name: Update a deploy to SUCCESS
-          command: circleci run release update --status=SUCCESS
-          when: on_success
+          name: Install Python dependencies
+          command: |
+            pip install \
+              gtts \
+              mutagen \
+              requests \
+              moviepy==1.0.3 \
+              pillow \
+              numpy \
+              imageio \
+              imageio-ffmpeg
       - run:
-          name: Update planned deploy to FAILED
-          command: circleci run release update --status=FAILED
-          when: on_fail
+          name: Create vertical video (1080x1920)
+          command: python create_video.py
+          no_output_timeout: 10m
+      - persist_to_workspace:
+          root: .
+          paths:
+            - output/
+
+  # --------------------------------------------------------------------------
+  # 3a. Upload to YouTube Shorts
+  # --------------------------------------------------------------------------
+  upload_youtube:
+    docker:
+      - image: cimg/python:3.11
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install YouTube API dependencies
+          command: |
+            pip install \
+              google-api-python-client \
+              google-auth \
+              google-auth-oauthlib \
+              google-auth-httplib2
+      - run:
+          name: Upload to YouTube Shorts
+          command: python upload_to_youtube.py
+      - persist_to_workspace:
+          root: .
+          paths:
+            - output/
+
+  # --------------------------------------------------------------------------
+  # 3b. Upload to Facebook Page Reel
+  # --------------------------------------------------------------------------
+  upload_facebook:
+    docker:
+      - image: cimg/python:3.11
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install requests
+          command: pip install requests
+      - run:
+          name: Upload to Facebook Page Reel
+          command: python upload_to_facebook.py
+      - persist_to_workspace:
+          root: .
+          paths:
+            - output/
+
+  # --------------------------------------------------------------------------
+  # 4. Log artifacts and store outputs
+  # --------------------------------------------------------------------------
+  log_artifacts:
+    docker:
+      - image: cimg/python:3.11
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Write post log
+          command: python log_post.py
+      - run:
+          name: Show post summary
+          command: |
+            echo "===== NICHE ====="
+            cat output/niche.txt 2>/dev/null || echo "(not found)"
+            echo ""
+            echo "===== SCRIPT ====="
+            python -c "import json,sys; d=json.load(open('output/script.json')); print(f\"Title: {d['title']}\"); print(f\"Niche: {d['niche']}\"); print(f\"Caption: {d['caption']}\")" 2>/dev/null || echo "(not found)"
+            echo ""
+            echo "===== POST LOG ====="
+            python -c "import json; entries=json.load(open('output/post_log.json')); e=entries[-1]; print(json.dumps(e,indent=2))" 2>/dev/null || echo "(not found)"
+      - store_artifacts:
+          path: output/script.json
+          destination: script.json
+      - store_artifacts:
+          path: output/caption.txt
+          destination: caption.txt
+      - store_artifacts:
+          path: output/post_log.json
+          destination: post_log.json
+      - store_artifacts:
+          path: output/final_video.mp4
+          destination: final_video.mp4
 
 workflows:
   version: 2
-  main_workflow:
+
+  # Main pipeline — runs on every push to main
+  daily_content_pipeline:
     jobs:
-      - upload_youtube_short:
+      - generate_content:
           context: ai-social
           filters:
             branches:
-              only:
-                - main
-      - deploy:
+              only: main
+
+      - create_video:
+          context: ai-social
+          requires:
+            - generate_content
           filters:
             branches:
-              only:
-                - main
+              only: main
+
+      - upload_youtube:
+          context: ai-social
+          requires:
+            - create_video
+          filters:
+            branches:
+              only: main
+
+      - upload_facebook:
+          context: ai-social
+          requires:
+            - create_video
+          filters:
+            branches:
+              only: main
+
+      - log_artifacts:
+          context: ai-social
+          requires:
+            - upload_youtube
+            - upload_facebook
+          filters:
+            branches:
+              only: main

@@ -47,7 +47,13 @@ try:
         print(f"Facebook API Error: {response['error']}")
         sys.exit(1)
     
-    print(f"Video uploaded successfully: {response.get('id', 'Unknown ID')}")
+    post_id = response.get('id', 'Unknown ID')
+    print(f"Video uploaded successfully: {post_id}")
+
+    import json as _json
+    os.makedirs("output", exist_ok=True)
+    with open("output/facebook_result.json", "w") as f:
+        _json.dump({"post_id": post_id}, f)
 except requests.exceptions.RequestException as e:
     print(f"Request failed: {e}")
     sys.exit(1)
