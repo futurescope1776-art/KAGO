@@ -2,28 +2,64 @@ version: 2.1
 setup: false
 
 jobs:
-  upload_youtube_short:
+  generate_script:
     docker:
       - image: cimg/python:3.11
     steps:
       - checkout
       - run:
-          name: Install YouTube deps
+          name: Install script generation deps
+          command: pip install openai
+      - run:
+          name: Generate niche script (OpenAI)
+          command: python generate_script.py
+      - persist_to_workspace:
+          root: .
+          paths:
+            - output/script.json
+
+  generate_video:
+    docker:
+      - image: cimg/python:3.11
+    resource_class: medium+
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install system dependencies (ffmpeg, fonts)
+          command: |
+            sudo apt-get update -qq
+            sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation
+      - run:
+          name: Install Python video deps
+          command: pip install moviepy gTTS Pillow numpy
+      - run:
+          name: Generate vertical video with voiceover and captions
+          command: python generate_video.py
+      - persist_to_workspace:
+          root: .
+          paths:
+            - output/final_video.mp4
+            - output/voiceover.mp3
+      - store_artifacts:
+          path: output/final_video.mp4
+          destination: final_video.mp4
+
+  upload_youtube:
+    docker:
+      - image: cimg/python:3.11
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install YouTube upload deps
           command: |
             pip install google-api-python-client google-auth google-auth-oauthlib google-auth-httplib2
       - run:
-          name: Upload YouTube Short
-          command: |
-            # If your script is in a different folder, change the path below
-            if [ -f "upload_youtube.py" ]; then
-              python upload_youtube.py
-            elif [ -f "scripts/upload_youtube.py" ]; then
-              python scripts/upload_youtube.py
-            else
-              echo "Checking for YouTube script..."
-              find . -name "*youtube*.py" -type f
-              python $(find . -name "*youtube*.py" | head -1)
-            fi
+          name: Upload to YouTube Shorts (public, category 27 Education)
+          command: python upload_to_youtube.py
 
   deploy:
     docker:
@@ -31,32 +67,50 @@ jobs:
     steps:
       - checkout
       - run:
-          name: Plan a deploy
+          name: Plan deploy
           command: |
             circleci run release plan \
               --environment-name="youtube-production" \
               --component-name="future-work-money-shorts" \
               --target-version="${CIRCLE_SHA1}"
       - run:
-          name: Update a deploy to SUCCESS
+          name: Mark deploy SUCCESS
           command: circleci run release update --status=SUCCESS
           when: on_success
       - run:
-          name: Update planned deploy to FAILED
+          name: Mark deploy FAILED
           command: circleci run release update --status=FAILED
           when: on_fail
 
 workflows:
   version: 2
-  main_workflow:
+  daily_shorts:
     jobs:
-      - upload_youtube_short:
+      - generate_script:
           context: ai-social
           filters:
             branches:
               only:
                 - main
+      - generate_video:
+          context: ai-social
+          requires:
+            - generate_script
+          filters:
+            branches:
+              only:
+                - main
+      - upload_youtube:
+          context: ai-social
+          requires:
+            - generate_video
+          filters:
+            branches:
+              only:
+                - main
       - deploy:
+          requires:
+            - upload_youtube
           filters:
             branches:
               only:
