@@ -2,28 +2,97 @@ version: 2.1
 setup: false
 
 jobs:
-  upload_youtube_short:
+  generate_content:
     docker:
       - image: cimg/python:3.11
     steps:
       - checkout
       - run:
-          name: Install YouTube deps
-          command: |
-            pip install google-api-python-client google-auth google-auth-oauthlib google-auth-httplib2
+          name: Install dependencies
+          command: pip install openai
       - run:
-          name: Upload YouTube Short
+          name: Generate script (weekday niche rotation + OpenAI)
+          command: python generate_content.py
+      - persist_to_workspace:
+          root: .
+          paths:
+            - output/script.json
+            - output/caption.txt
+            - output/run_log.json
+
+  produce_video:
+    docker:
+      - image: cimg/python:3.11
+    resource_class: medium+
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install system dependencies (ImageMagick + ffmpeg for MoviePy)
           command: |
-            # If your script is in a different folder, change the path below
-            if [ -f "upload_youtube.py" ]; then
-              python upload_youtube.py
-            elif [ -f "scripts/upload_youtube.py" ]; then
-              python scripts/upload_youtube.py
-            else
-              echo "Checking for YouTube script..."
-              find . -name "*youtube*.py" -type f
-              python $(find . -name "*youtube*.py" | head -1)
-            fi
+            sudo apt-get update -qq
+            sudo apt-get install -y ffmpeg imagemagick
+            # Allow ImageMagick to write video files
+            sudo sed -i 's/rights="none" pattern="PDF"/rights="read|write" pattern="PDF"/' /etc/ImageMagick-6/policy.xml || true
+            sudo sed -i 's/<policy domain="path" rights="none" pattern="@\*"\/>/<policy domain="path" rights="read|write" pattern="@*"\/>/' /etc/ImageMagick-6/policy.xml || true
+      - run:
+          name: Install Python dependencies
+          command: |
+            pip install \
+              moviepy==1.0.3 \
+              gTTS \
+              requests \
+              Pillow \
+              numpy
+      - run:
+          name: Produce vertical video (TTS + Pexels + MoviePy captions)
+          command: python produce_video.py
+      - persist_to_workspace:
+          root: .
+          paths:
+            - output/final_video.mp4
+            - output/voiceover.mp3
+            - output/bg_clip.mp4
+      - store_artifacts:
+          path: output/final_video.mp4
+          destination: final_video.mp4
+      - store_artifacts:
+          path: output/script.json
+          destination: script.json
+
+  upload_youtube:
+    docker:
+      - image: cimg/python:3.11
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install YouTube dependencies
+          command: |
+            pip install \
+              google-api-python-client \
+              google-auth \
+              google-auth-oauthlib \
+              google-auth-httplib2
+      - run:
+          name: Upload to YouTube Shorts
+          command: python upload_to_youtube.py
+
+  upload_facebook:
+    docker:
+      - image: cimg/python:3.11
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install Facebook dependencies
+          command: pip install requests
+      - run:
+          name: Upload to Facebook Page Reel
+          command: python upload_to_facebook.py
 
   deploy:
     docker:
@@ -48,15 +117,42 @@ jobs:
 
 workflows:
   version: 2
-  main_workflow:
+  daily_short:
     jobs:
-      - upload_youtube_short:
+      - generate_content:
           context: ai-social
           filters:
             branches:
               only:
                 - main
+      - produce_video:
+          context: ai-social
+          requires:
+            - generate_content
+          filters:
+            branches:
+              only:
+                - main
+      - upload_youtube:
+          context: ai-social
+          requires:
+            - produce_video
+          filters:
+            branches:
+              only:
+                - main
+      - upload_facebook:
+          context: ai-social
+          requires:
+            - produce_video
+          filters:
+            branches:
+              only:
+                - main
       - deploy:
+          requires:
+            - upload_youtube
+            - upload_facebook
           filters:
             branches:
               only:

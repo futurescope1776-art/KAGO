@@ -22,8 +22,14 @@ def load_metadata():
         if os.path.exists(script_path):
             with open(script_path) as f:
                 data = json.load(f)
+            niche = data.get("niche", "")
+            raw_title = data.get("title", "")[:60]
+            if niche:
+                formatted_title = f"[{niche}] - {raw_title} | Future of Work and Money"
+            else:
+                formatted_title = f"{raw_title} | Future of Work and Money"
             return {
-                "title": (data.get("title", "")[:95] + " #Shorts").strip(),
+                "title": formatted_title[:100],
                 "description": f"{data.get('caption', '')}\n\n{data.get('hashtags', '')}\n\nFuture of Work and Money - Helping 20s and 30s build wealth with AI and smart systems.",
                 "hashtags": data.get("hashtags", "#personalfinance #moneytok")
             }
