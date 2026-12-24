@@ -1,129 +1,129 @@
-import os
+"""
+Upload output/final_video.mp4 to YouTube Shorts.
+Reads metadata from output/script.json produced by generate_script.py.
+Uses niche_templates for category-specific tags.
+"""
+
 import json
-import sys
 import logging
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload
-from googleapiclient.errors import HttpError
+import os
+import sys
+
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+from googleapiclient.http import MediaFileUpload
 
-# Setup logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
-logger = logging.getLogger(__name__)
+from niche_templates import get_description, get_niche, get_tags_list
 
-# Load caption from previous step
-def load_metadata():
-    """Load video metadata from script.json with fallback to caption.txt"""
-    script_path = "output/script.json"
-    caption_path = "output/caption.txt"
-    
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger(__name__)
+
+VIDEO_PATH = "output/final_video.mp4"
+SCRIPT_PATH = "output/script.json"
+
+
+def load_metadata() -> dict:
+    if not os.path.exists(SCRIPT_PATH):
+        log.warning("%s not found, using fallback metadata", SCRIPT_PATH)
+        return {
+            "title": "How to Build Wealth in Your 20s #Shorts",
+            "description": "Future of Work and Money — daily tips.",
+            "hashtags_full": "#personalfinance #Shorts",
+            "weekday": 0,
+        }
+
     try:
-        if os.path.exists(script_path):
-            with open(script_path) as f:
-                data = json.load(f)
-            return {
-                "title": (data.get("title", "")[:95] + " #Shorts").strip(),
-                "description": f"{data.get('caption', '')}\n\n{data.get('hashtags', '')}\n\nFuture of Work and Money - Helping 20s and 30s build wealth with AI and smart systems.",
-                "hashtags": data.get("hashtags", "#personalfinance #moneytok")
-            }
-    except json.JSONDecodeError as e:
-        logger.warning(f"Failed to parse script.json: {e}")
-    except Exception as e:
-        logger.warning(f"Error loading script.json: {e}")
-    
-    # Fallback
-    caption = "Future of Work and Money"
-    if os.path.exists(caption_path):
-        try:
-            with open(caption_path) as f:
-                caption = f.read().strip()
-        except Exception as e:
-            logger.warning(f"Error reading caption.txt: {e}")
-    
-    return {
-        "title": "How to Save Money in Your 20s #Shorts",
-        "description": caption,
-        "hashtags": "#personalfinance #moneytok"
-    }
-
-def authenticate_youtube():
-    """Authenticate with YouTube API"""
-    required_env = ["YOUTUBE_REFRESH_TOKEN", "YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET"]
-    missing = [var for var in required_env if not os.getenv(var)]
-    
-    if missing:
-        logger.error(f"Missing environment variables: {', '.join(missing)}")
+        with open(SCRIPT_PATH) as f:
+            data = json.load(f)
+        log.info("Loaded metadata from %s", SCRIPT_PATH)
+        return data
+    except (json.JSONDecodeError, OSError) as exc:
+        log.error("Failed to read %s: %s", SCRIPT_PATH, exc)
         sys.exit(1)
-    
+
+
+def authenticate() -> object:
+    required = ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN"]
+    missing = [v for v in required if not os.getenv(v)]
+    if missing:
+        log.error("Missing env vars: %s", ", ".join(missing))
+        sys.exit(1)
+
     try:
         creds = Credentials(
-            None,
+            token=None,
             refresh_token=os.getenv("YOUTUBE_REFRESH_TOKEN"),
             token_uri="https://oauth2.googleapis.com/token",
             client_id=os.getenv("YOUTUBE_CLIENT_ID"),
             client_secret=os.getenv("YOUTUBE_CLIENT_SECRET"),
-            scopes=["https://www.googleapis.com/auth/youtube.upload"]
+            scopes=["https://www.googleapis.com/auth/youtube.upload"],
         )
         creds.refresh(Request())
-        logger.info("YouTube authentication successful")
+        log.info("YouTube authentication successful")
         return build("youtube", "v3", credentials=creds)
-    except Exception as e:
-        logger.error(f"Authentication failed: {e}")
+    except Exception as exc:
+        log.error("Authentication failed: %s", exc)
         sys.exit(1)
 
-def upload_video(youtube, metadata, video_path):
-    """Upload video to YouTube"""
-    
-    # Validate video file
-    if not os.path.exists(video_path):
-        logger.error(f"Video file not found: {video_path}")
+
+def upload(youtube, meta: dict) -> str:
+    if not os.path.exists(VIDEO_PATH):
+        log.error("Video file not found: %s", VIDEO_PATH)
         sys.exit(1)
-    
-    file_size = os.path.getsize(video_path)
-    if file_size == 0:
-        logger.error("Video file is empty")
+
+    size_mb = os.path.getsize(VIDEO_PATH) / 1_048_576
+    if size_mb == 0:
+        log.error("Video file is empty")
         sys.exit(1)
-    
-    logger.info(f"Uploading video ({file_size / 1024 / 1024:.1f} MB)...")
-    
+    log.info("Uploading %.1f MB → YouTube…", size_mb)
+
+    weekday = meta.get("weekday", 0)
+    niche = get_niche(weekday)
+    tags = get_tags_list(niche)
+
+    description = get_description(
+        niche=niche,
+        caption=meta.get("caption", ""),
+        hashtags=meta.get("hashtags_full", ""),
+    )
+
     try:
-        # Clean up tags: filter empty strings and limit
-        tags = ["future of work", "personal finance", "side hustle", "productivity", "career growth", "budget tech"]
-        tags.extend([tag.strip() for tag in metadata["hashtags"].split() if tag.strip()])
-        tags = tags[:30]  # YouTube limit is 30 tags
-        
         request = youtube.videos().insert(
             part="snippet,status",
             body={
                 "snippet": {
-                    "title": metadata["title"],
-                    "description": metadata["description"],
+                    "title": meta["title"],
+                    "description": description,
                     "tags": tags,
-                    "categoryId": "27"  # Education
+                    "categoryId": "27",  # Education
                 },
                 "status": {
                     "privacyStatus": "public",
-                    "selfDeclaredMadeForKids": False
-                }
+                    "selfDeclaredMadeForKids": False,
+                },
             },
-            media_body=MediaFileUpload(video_path, chunksize=-1, resumable=True)
+            media_body=MediaFileUpload(VIDEO_PATH, chunksize=-1, resumable=True),
         )
-        
         response = request.execute()
-        video_id = response.get('id')
-        video_url = f"https://youtu.be/{video_id}"
-        logger.info(f"Video uploaded successfully: {video_url}")
-        return video_url
-        
-    except HttpError as e:
-        logger.error(f"YouTube API error: {e.content}")
+        video_id = response["id"]
+        url = f"https://youtube.com/shorts/{video_id}"
+        log.info("Uploaded successfully: %s", url)
+        return url
+    except HttpError as exc:
+        log.error("YouTube API error: %s", exc.content)
         sys.exit(1)
-    except Exception as e:
-        logger.error(f"Upload failed: {e}")
+    except Exception as exc:
+        log.error("Upload failed: %s", exc)
         sys.exit(1)
 
+
+def main() -> None:
+    meta = load_metadata()
+    youtube = authenticate()
+    upload(youtube, meta)
+
+
 if __name__ == "__main__":
-    metadata = load_metadata()
-    youtube = authenticate_youtube()
-    upload_video(youtube, metadata, "output/final_video.mp4")
+    main()
